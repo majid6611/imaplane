@@ -1340,15 +1340,64 @@ impl Journal {
         Ok(())
     }
 
+    /// Uncertain transfers of a folder whose durable fence is still `prepared`: the process ended after the
+    /// transfer was prepared but before any literal byte was authorized, so no message was stored. Records
+    /// without a fence row (legacy journals) and records whose literal was authorized are never listed.
+    pub fn prepared_uncertain_uids(&self, folder: &str) -> Result<Vec<(u32, u32)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT t.uid_validity, t.uid FROM transfers t JOIN append_attempts a
+               ON a.folder=t.folder AND a.validity=t.uid_validity AND a.uid=t.uid
+             WHERE t.folder=?1 AND t.state='uncertain' AND t.destination_uid IS NULL AND a.phase='prepared'
+             ORDER BY t.uid",
+        )?;
+        let rows = stmt.query_map([folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Absence of this new fence on legacy records is NOT evidence of no send.
     pub(crate) fn recover_not_sent(
         &mut self,
         key: &MessageKey,
         destination_validity: u32,
     ) -> Result<()> {
+        self.recover_not_sent_with(
+            key,
+            destination_validity,
+            "literal never authorized; operator recovery",
+        )
+    }
+
+    /// Same transition as the `recover` command, recorded as an automatic recovery (`auto_recover_not_sent`).
+    pub(crate) fn recover_not_sent_automatic(
+        &mut self,
+        key: &MessageKey,
+        destination_validity: u32,
+    ) -> Result<()> {
+        self.recover_not_sent_with(
+            key,
+            destination_validity,
+            "literal never authorized; automatic recovery (auto_recover_not_sent)",
+        )
+    }
+
+    fn recover_not_sent_with(
+        &mut self,
+        key: &MessageKey,
+        destination_validity: u32,
+        evidence: &'static str,
+    ) -> Result<()> {
         let tx = self.0.transaction()?;
         require_one(tx.execute("UPDATE transfers SET state='planned' WHERE folder=?1 AND uid_validity=?2 AND uid=?3 AND state='uncertain' AND destination_uid IS NULL AND baseline_validity=?4 AND EXISTS(SELECT 1 FROM append_attempts WHERE folder=?1 AND validity=?2 AND uid=?3 AND phase='prepared')", params![key.folder,key.uid_validity,key.uid,destination_validity])?).context("no durable proof that literal sending was never authorized; manual review required")?;
-        tx.execute("INSERT INTO recovery_events VALUES (?1,?2,?3,?4,'literal never authorized; operator recovery')", params![key.folder,key.uid_validity,key.uid,chrono::Utc::now().to_rfc3339()])?;
+        tx.execute(
+            "INSERT INTO recovery_events VALUES (?1,?2,?3,?4,?5)",
+            params![
+                key.folder,
+                key.uid_validity,
+                key.uid,
+                chrono::Utc::now().to_rfc3339(),
+                evidence
+            ],
+        )?;
         tx.execute(
             "DELETE FROM append_attempts WHERE folder=?1 AND validity=?2 AND uid=?3",
             params![key.folder, key.uid_validity, key.uid],
@@ -2851,5 +2900,69 @@ mod skip_tests {
         assert!(j.uncertain_uids("OTHER").unwrap().is_empty());
         assert_eq!(j.destination_validities("INBOX").unwrap(), [9].into());
         assert!(j.destination_validities("OTHER").unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod auto_recovery_tests {
+    use super::*;
+    fn key(uid: u32) -> MessageKey {
+        MessageKey {
+            folder: "INBOX".into(),
+            uid_validity: 5,
+            uid,
+        }
+    }
+    fn metadata() -> AppendMetadata<'static> {
+        AppendMetadata {
+            date: 123,
+            flags: &[],
+            omitted: &[],
+            baseline: (8, 10),
+        }
+    }
+    #[test]
+    fn only_a_prepared_fence_is_listed_and_automatic_recovery_is_audited_as_automatic() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut journal = Journal::create(&dir.path().join("journal.sqlite3"), "binding").unwrap();
+        journal.prepare_append(&key(1), b"one", metadata()).unwrap();
+        journal.prepare_append(&key(2), b"two", metadata()).unwrap();
+        journal.authorize_literal(&key(2)).unwrap();
+        assert_eq!(
+            journal.prepared_uncertain_uids("INBOX").unwrap(),
+            vec![(5, 1)]
+        );
+        assert!(journal.prepared_uncertain_uids("Other").unwrap().is_empty());
+        // The authorized literal can never be recovered automatically, even if asked to.
+        assert!(journal.recover_not_sent_automatic(&key(2), 8).is_err());
+        assert_eq!(journal.record(&key(2)).unwrap().unwrap().state, "uncertain");
+        // A different destination epoch is refused too.
+        assert!(journal.recover_not_sent_automatic(&key(1), 9).is_err());
+        assert_eq!(journal.record(&key(1)).unwrap().unwrap().state, "uncertain");
+        journal.recover_not_sent_automatic(&key(1), 8).unwrap();
+        assert_eq!(journal.record(&key(1)).unwrap().unwrap().state, "planned");
+        assert!(journal.prepared_uncertain_uids("INBOX").unwrap().is_empty());
+        let evidence: Vec<String> = journal
+            .0
+            .prepare("SELECT evidence FROM recovery_events")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert!(evidence[0].contains("automatic recovery"));
+    }
+    #[test]
+    fn manual_recovery_keeps_its_original_evidence_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut journal = Journal::create(&dir.path().join("journal.sqlite3"), "binding").unwrap();
+        journal.prepare_append(&key(1), b"one", metadata()).unwrap();
+        journal.recover_not_sent(&key(1), 8).unwrap();
+        let evidence: String = journal
+            .0
+            .query_row("SELECT evidence FROM recovery_events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(evidence, "literal never authorized; operator recovery");
     }
 }

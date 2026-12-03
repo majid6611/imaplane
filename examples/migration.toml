@@ -26,6 +26,11 @@ append_rejection_limit = 3
 # journal. "off" accepts Gmail's merging; only the read-back would report it. Ignored for other servers.
 # gmail_duplicate_protection = "auto"
 
+# Off by default. When true, `migrate` returns an uncertain transfer to planned and retries it, exactly as the
+# `recover` command would, but only when the journal's durable fence proves no literal byte was ever authorized
+# and the destination holds no matching message. It is audited and named in the report. See the README.
+# auto_recover_not_sent = false
+
 [source]
 host = "imap.old.example"
 port = 993

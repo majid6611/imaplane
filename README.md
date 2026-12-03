@@ -180,6 +180,12 @@ Verification this run: 2 message(s) proven by a full SHA-256 read-back in this r
   compared by SHA-256 in this run. Nothing else is ever counted here.
 - `metadata_checked_only` / `existence_checked_only`: already-confirmed messages checked
   without reading their content (`--verify-history`, incremental runs only).
+- `exact_for_every_message` (JSON) and the line "Exact content verification of every message in this run" (text):
+  `true`/`yes` only when the run is complete **and** every message was proven by a full read-back in this run, with no
+  history checked at the lighter `metadata`/`existence` levels and no flag drift. `complete` alone does not say this:
+  a default `migrate --incremental` run can be complete with `exact_for_every_message: false`.
+- `operator_skipped`: messages you skipped with `skip`. They are NOT migrated and keep the job incomplete; the text
+  report says so in its own line instead of leaving it to be inferred from the unresolved count.
 - `flag_drift`, `uncertain`, `blocked_by_uncertain`, `problems`: counted separately.
 - Per folder, the oldest and newest **recorded** full verification, and how many
   confirmed messages have **no recorded time** (everything confirmed before schema 5;
@@ -368,7 +374,17 @@ Recovery performs no upload and exits 2 with `retry_authorized`. It refuses
 legacy/missing evidence, already authorized literals, changed UIDVALIDITY,
 matching candidates and an incomplete/over-limit candidate search. An empty
 search alone is never enough. Genuinely ambiguous transfers still require manual
-review; there is no force-retry switch. See the [second audit follow-up](docs/SECOND_AUDIT_FOLLOWUP.md)
+review; there is no force-retry switch.
+
+**Automatic recovery (opt-in).** A connection that ends between the preparation of a transfer and the continuation of
+its APPEND (an idle connection that the server or network dropped, for example) leaves an uncertain transfer whose
+durable fence is still `prepared`: no literal byte was ever authorized, so nothing was stored. With
+`auto_recover_not_sent = true` in the configuration, `migrate` applies exactly the same check and transition as
+`recover` to every such transfer at the start of each folder and retries it in the same run. It never touches a
+transfer whose literal was authorized, a legacy record without a fence, a changed destination UIDVALIDITY, an
+incomplete candidate search, or a transfer for which an identical message already exists at the destination (that
+one is left for `resolve`, with a warning). Every automatic recovery is a journal recovery event marked
+"automatic recovery" and is named in the report's `warnings`. The default is off, which keeps the behaviour above. See the [second audit follow-up](docs/SECOND_AUDIT_FOLLOWUP.md)
 for the durable fence, zero-length handling and remaining H3 limitations.
 
 ### Rejected messages: classification and the operator skip

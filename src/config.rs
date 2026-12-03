@@ -94,6 +94,14 @@ pub struct Config {
     /// Gmail duplicate protection (`auto` or `off`). Not part of the job binding.
     #[serde(default)]
     pub gmail_duplicate_protection: GmailProtection,
+    /// Off by default. When true, `migrate` applies the same proof-based recovery as the `recover` command to
+    /// every `uncertain` transfer whose durable fence is still `prepared` (the connection ended after the
+    /// transfer was prepared but before any literal byte was authorized) and for which the destination holds no
+    /// matching message, then retries it in the same run. Every automatic recovery is audited in the journal and
+    /// named in the report. Transfers whose literal was authorized, legacy records without a fence and
+    /// transfers with a matching destination candidate are never touched. Not part of the job binding.
+    #[serde(default)]
+    pub auto_recover_not_sent: bool,
 }
 fn rejection_limit() -> u32 {
     3

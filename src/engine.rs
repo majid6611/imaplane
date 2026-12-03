@@ -124,6 +124,12 @@ pub struct VerificationSummary {
     pub blocked_by_uncertain: u64,
     /// Messages the duplicate check is holding back in this run: NOT migrated, nothing was sent for them.
     pub held: u64,
+    /// Messages the operator skipped with `skip`: NOT migrated, and they keep the job incomplete by design.
+    pub operator_skipped: u64,
+    /// True only when the run is complete AND every message was proven by a full content read-back in this run:
+    /// no history was checked at the lighter `metadata`/`existence` levels and no flag drift was found.
+    /// `complete` alone does not say this.
+    pub exact_for_every_message: bool,
     /// `missing`/`mismatch` results explained by a provider merge (see `Entry::classification`). They remain problems.
     #[serde(skip_serializing_if = "is_zero")]
     pub provider_merges: u64,
@@ -200,6 +206,7 @@ impl Report {
             uncertain: count(&|e| e.result == "uncertain"),
             blocked_by_uncertain: count(&|e| e.result == "blocked_by_uncertain"),
             held: count(&|e| e.result == "held"),
+            operator_skipped: count(&|e| e.result == "skipped_by_operator"),
             provider_merges: count(&|e| e.classification.is_some()),
             problems: count(&|e| {
                 matches!(
@@ -220,6 +227,11 @@ impl Report {
                 _ => {}
             }
         }
+        let lighter_history = self
+            .history_check
+            .as_ref()
+            .is_some_and(|h| matches!(h.level, "metadata" | "existence") && h.checked > 0);
+        v.exact_for_every_message = self.complete && !lighter_history && v.flag_drift == 0;
         v.statement = format!(
             "{} message(s) proven by a full SHA-256 read-back in this run; {} checked by metadata only and {} by existence only (content NOT re-read); {} flag-drift, {} uncertain, {} blocked by an uncertain transfer, {} problem(s)",
             v.fully_verified_this_run,
@@ -1026,6 +1038,52 @@ fn migrate_with(
         let selected = dest.select(&mapping.destination, true)?;
         if !selected.writable {
             bail!("destination folder is read-only");
+        }
+        // Opt-in (`auto_recover_not_sent`): transfers whose durable fence is still `prepared` provably sent no
+        // literal byte. Apply the same audited recovery as the `recover` command and retry them below. Anything
+        // else (authorized literal, legacy record, matching destination message, changed epoch) stays uncertain.
+        if c.auto_recover_not_sent {
+            let mut recovered = Vec::new();
+            for (record_validity, record_uid) in job.journal.prepared_uncertain_uids(&folder)? {
+                let k = MessageKey {
+                    folder: folder.clone(),
+                    uid_validity: record_validity,
+                    uid: record_uid,
+                };
+                let Some(r) = job.journal.record(&k)? else {
+                    continue;
+                };
+                let why = match recover_prepared(
+                    &mut job.journal,
+                    &mut dest,
+                    &r,
+                    selected.validity,
+                    true,
+                ) {
+                    Ok(Recovery::Recovered) => {
+                        recovered.push(record_uid);
+                        continue;
+                    }
+                    Ok(Recovery::MatchingCandidate) => {
+                        "an identical destination message exists; attribute it with `resolve`"
+                            .to_string()
+                    }
+                    Err(e) => format!("{e:#}"),
+                };
+                let w = format!(
+                    "uncertain transfer of source UID {record_uid} in folder {folder:?} was NOT recovered automatically: {why}"
+                );
+                eprintln!("WARNING: {w}");
+                report.warnings.push(w);
+            }
+            if !recovered.is_empty() {
+                let w = format!(
+                    "{} uncertain transfer(s) in folder {folder:?} (source UIDs {recovered:?}) were returned to planned automatically: the durable pre-literal fence proves no literal was authorized and the destination holds no matching message (audited in the journal's recovery events); they are retried in this run",
+                    recovered.len()
+                );
+                eprintln!("WARNING: {w}");
+                report.warnings.push(w);
+            }
         }
         // Incremental runs add no APPEND to a folder that has an unresolved uncertain transfer:
         // every further append would add reconciliation candidates for it. Other folders go on.
@@ -2051,6 +2109,54 @@ fn verify_inner(c: &Config, stop: Arc<AtomicBool>, job: &mut Job) -> Result<Repo
     Ok(report)
 }
 
+/// Result of the shared pre-literal recovery check.
+enum Recovery {
+    /// The record went back to `planned` (audited, one transaction).
+    Recovered,
+    /// A destination message identical to the transfer exists: attribution, not recovery, is the right tool.
+    MatchingCandidate,
+}
+
+/// The proof-based recovery shared by the `recover` command and `auto_recover_not_sent`. The durable `prepared`
+/// fence (checked inside the journal transaction) is the proof that no literal was ever authorized; the candidate
+/// scan never proves absence, it only refuses when an identical message exists after the saved baseline.
+fn recover_prepared(
+    journal: &mut Journal,
+    dest: &mut DestinationReader<'_>,
+    record: &Record,
+    destination_validity: u32,
+    automatic: bool,
+) -> Result<Recovery> {
+    let (validity, next) = record
+        .baseline
+        .context("record lacks baseline; manual review required")?;
+    if validity != destination_validity {
+        bail!("destination UIDVALIDITY changed; recovery refused");
+    }
+    let post_baseline: Vec<_> = dest
+        .read(|d| d.uids())?
+        .into_iter()
+        .filter(|uid| *uid >= next)
+        .collect();
+    if post_baseline.len() > 1000 {
+        bail!("candidate search exceeds recovery safety limit; manual review required");
+    }
+    for candidate in post_baseline {
+        let message = dest
+            .digest(candidate, "candidate_stream_chunk")?
+            .context("destination changed during candidate inspection; retry review")?;
+        if matches_digest(record, &message).is_ok() {
+            return Ok(Recovery::MatchingCandidate);
+        }
+    }
+    if automatic {
+        journal.recover_not_sent_automatic(&record.key, destination_validity)?;
+    } else {
+        journal.recover_not_sent(&record.key, destination_validity)?;
+    }
+    Ok(Recovery::Recovered)
+}
+
 /// Recovery is evidence-based, never inferred from an empty search alone.
 pub fn recover_not_sent(c: &Config, folder: &str, uid: u32) -> Result<Report> {
     require_mappings(c)?;
@@ -2069,30 +2175,15 @@ pub fn recover_not_sent(c: &Config, folder: &str, uid: u32) -> Result<Report> {
     let dp = c.destination.password("Destination")?;
     let mut dest = DestinationReader::new(c, &dp)?;
     let selected = dest.select(&mapping.destination, false)?;
-    let (validity, next) = record
-        .baseline
-        .context("record lacks baseline; manual review required")?;
-    if validity != selected.validity {
-        bail!("destination UIDVALIDITY changed; recovery refused");
+    if let Recovery::MatchingCandidate = recover_prepared(
+        &mut job.journal,
+        &mut dest,
+        &record,
+        selected.validity,
+        false,
+    )? {
+        bail!("matching candidate exists; use manual attribution");
     }
-    let post_baseline: Vec<_> = dest
-        .read(|d| d.uids())?
-        .into_iter()
-        .filter(|uid| *uid >= next)
-        .collect();
-    if post_baseline.len() > 1000 {
-        bail!("candidate search exceeds recovery safety limit; manual review required");
-    }
-    for candidate in post_baseline {
-        let message = dest
-            .digest(candidate, "candidate_stream_chunk")?
-            .context("destination changed during candidate inspection; retry review")?;
-        if matches_digest(&record, &message).is_ok() {
-            bail!("matching candidate exists; use manual attribution");
-        }
-    }
-    job.journal
-        .recover_not_sent(&record.key, selected.validity)?;
     let mut report = Report::new(
         "audited pre-literal recovery; no upload; rerun migrate to attempt this planned transfer",
     );
@@ -2195,6 +2286,82 @@ pub fn resolve(c: &Config, folder: &str, uid: u32, destination_uid: u32) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn report_with(results: &[&str], history: Option<&'static str>) -> Report {
+        let mut r = Report::new("test");
+        for (i, result) in results.iter().enumerate() {
+            let key = MessageKey {
+                folder: "INBOX".into(),
+                uid_validity: 1,
+                uid: i as u32 + 1,
+            };
+            r.entries.push(entry(&key, None, result, ""));
+        }
+        r.history_check = history.map(|level| HistoryCheck {
+            level,
+            checked: 3,
+            passed: 3,
+            ..HistoryCheck::default()
+        });
+        r.finish();
+        r
+    }
+    #[test]
+    fn exact_verification_is_reported_separately_from_complete() {
+        let full = report_with(&["confirmed", "confirmed"], None);
+        assert!(full.complete);
+        assert!(full.verification.as_ref().unwrap().exact_for_every_message);
+        // Complete, but history was only metadata-checked: complete stays true, exactness does not.
+        let metadata = report_with(&["confirmed"], Some("metadata"));
+        assert!(metadata.complete);
+        assert!(
+            !metadata
+                .verification
+                .as_ref()
+                .unwrap()
+                .exact_for_every_message
+        );
+        let existence = report_with(&["confirmed"], Some("existence"));
+        assert!(existence.complete);
+        assert!(
+            !existence
+                .verification
+                .as_ref()
+                .unwrap()
+                .exact_for_every_message
+        );
+        // Flag drift keeps a run complete but is not exact for every message.
+        let drift = report_with(&["confirmed", "drift"], None);
+        assert!(drift.complete);
+        assert!(!drift.verification.as_ref().unwrap().exact_for_every_message);
+        // An incomplete run is never exact.
+        let unresolved = report_with(&["confirmed", "uncertain"], None);
+        assert!(!unresolved.complete);
+        assert!(
+            !unresolved
+                .verification
+                .as_ref()
+                .unwrap()
+                .exact_for_every_message
+        );
+    }
+    #[test]
+    fn operator_skips_are_counted_and_keep_the_run_incomplete() {
+        let r = report_with(
+            &["confirmed", "skipped_by_operator", "skipped_by_operator"],
+            None,
+        );
+        assert!(!r.complete);
+        let v = r.verification.as_ref().unwrap();
+        assert_eq!(v.operator_skipped, 2);
+        assert!(!v.exact_for_every_message);
+        assert_eq!(
+            report_with(&["confirmed"], None)
+                .verification
+                .unwrap()
+                .operator_skipped,
+            0
+        );
+    }
     #[test]
     fn append_baseline_is_monotone_and_does_not_wrap_uids() {
         assert_eq!(append_lower_bound(Some(1), 7), Some(8));

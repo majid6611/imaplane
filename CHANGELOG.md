@@ -4,6 +4,16 @@ All notable changes are listed here. This project follows semantic versioning; w
 the version is 0.x, command-line options, report formats and journal schema versions
 may change (journal upgrades keep a verified backup and never discard evidence).
 
+## [Unreleased]
+
+### Added
+- `auto_recover_not_sent` (default off): `migrate` applies the proof-based `recover` automatically to uncertain
+  transfers whose durable fence is still `prepared` (no literal was ever authorized) and that have no matching
+  destination message, then retries them in the same run. Audited as an automatic recovery and named in the report.
+- Report fields `verification.exact_for_every_message` and `verification.operator_skipped`, and matching text lines.
+  `complete` and the exit codes are unchanged; the new field states whether every message was proven by a full
+  read-back in the run (a default `--incremental` run is `complete` without that).
+
 ## [0.1.0] - 2026-11-14 (technical preview)
 
 ### Added

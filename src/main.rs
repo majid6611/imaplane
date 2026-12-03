@@ -141,6 +141,20 @@ fn print_report(report: &engine::Report, json: bool) -> anyhow::Result<ExitCode>
         );
         if let Some(v) = &report.verification {
             println!("Verification this run: {}", v.statement);
+            println!(
+                "Exact content verification of every message in this run: {}",
+                if v.exact_for_every_message {
+                    "yes"
+                } else {
+                    "NO (history checked at a lighter level, flag drift, skips or unresolved entries; see above)"
+                }
+            );
+            if v.operator_skipped > 0 {
+                println!(
+                    "{} message(s) skipped by operator decision are NOT migrated and keep this job incomplete",
+                    v.operator_skipped
+                );
+            }
             for f in &v.folders {
                 println!(
                     "  Folder {:?}: {} confirmed; oldest recorded full verification: {}; newest: {}; no recorded full-verification time: {}",
