@@ -13,6 +13,8 @@ may change (journal upgrades keep a verified backup and never discard evidence).
 - Report fields `verification.exact_for_every_message` and `verification.operator_skipped`, and matching text lines.
   `complete` and the exit codes are unchanged; the new field states whether every message was proven by a full
   read-back in the run (a default `--incremental` run is `complete` without that).
+- Man page and bash/zsh/fish completions (installed by the packages; a test fails if they drift from `--help`),
+  `docs/OUTPUT_CONTRACT.md` (what a driving program may rely on) and `docs/COMPATIBILITY.md` (what was actually tested).
 
 ## [0.1.0] - 2026-11-14 (technical preview)
 

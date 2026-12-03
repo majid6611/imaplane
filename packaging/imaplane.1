@@ -1,0 +1,84 @@
+.TH IMAPLANE 1 "" "imaplane 0.1.0" "User Commands"
+.SH NAME
+imaplane \- additive, resumable IMAP-to-IMAP migration with read-only source access
+.SH SYNOPSIS
+.B imaplane
+[\fB\-\-diagnostics\-file\fR \fIPATH\fR] \fICOMMAND\fR [\fIOPTIONS\fR]
+.SH DESCRIPTION
+IMAPLANE copies the mail of one mailbox to another over IMAP. It never changes, flags or deletes anything on the
+source, never deletes anything on the destination, and records every step in a local journal so that an interrupted
+job resumes without duplicating or losing a message. Each destination message is read back and compared by SHA\-256
+before it counts as confirmed. All settings, including both servers, live in a TOML configuration file; secrets are
+read from files named there and never from the command line.
+.PP
+This is a technical preview (0.x): options, report formats and journal schema versions may still change.
+.SH COMMANDS
+.TP
+.B inspect \-\-config \fIFILE\fR
+Discover the selectable folders on both servers. No writes.
+.TP
+.B migrate \-\-config \fIFILE\fR [\-\-dry\-run] [\-\-incremental [\-\-verify\-history \fILEVEL\fR] [\-\-add\-new\-folders]] [\-\-json]
+Copy the configured folders, or safely resume an existing job. \fB\-\-dry\-run\fR plans without writing.
+\fB\-\-incremental\fR also transfers messages that arrived after the job was planned (this upgrades the journal to
+schema 5 after a verified backup). \fB\-\-verify\-history\fR (\fIexistence\fR, \fImetadata\fR, the default, or \fIfull\fR)
+sets how much of the already confirmed history is re\-checked; only \fIfull\fR re\-reads message bodies.
+\fB\-\-add\-new\-folders\fR adds configured folders the job does not yet record.
+.TP
+.B verify \-\-config \fIFILE\fR [\-\-json]
+Re\-read the destination messages against the journal evidence. The source is not contacted.
+.TP
+.B status \-\-state \fIJOURNAL\fR [\-\-json]
+Show what the journal records. Does not connect to any server and cannot establish completeness, so it exits 2.
+.TP
+.B recover \-\-config \fIFILE\fR \-\-folder \fINAME\fR \-\-uid \fIN\fR [\-\-json]
+Return an uncertain transfer to planned, only when the journal proves that no message data was ever authorized for
+sending and no matching destination message exists. Performs no upload.
+.TP
+.B resolve \-\-config \fIFILE\fR \-\-folder \fINAME\fR \-\-uid \fIN\fR \-\-destination\-uid \fIN\fR [\-\-json]
+Attribute an uncertain transfer to a destination message after its content has been verified. Audited; no upload.
+.TP
+.B skip \-\-config \fIFILE\fR \-\-folder \fINAME\fR \-\-uid \fIN\fR \-\-reason \fITEXT\fR [\-\-json]
+Record an audited decision not to migrate a permanently rejected message. The job stays incomplete.
+.TP
+.B unskip \-\-config \fIFILE\fR \-\-folder \fINAME\fR \-\-uid \fIN\fR \-\-reason \fITEXT\fR [\-\-json]
+Reverse a skip so that \fBmigrate\fR tries the message again.
+.SH OPTIONS
+.TP
+.BI \-\-diagnostics\-file " PATH"
+Append sanitized protocol diagnostics (status words, timings, counts; never credentials, addresses, folder names or
+message content) to this private file. Off by default.
+.TP
+.B \-\-json
+Print the report as JSON (see docs/OUTPUT_CONTRACT.md in the documentation directory).
+.TP
+.BR \-h ", " \-\-help
+Print help.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.SH EXIT STATUS
+.TP
+.B 0
+The recorded snapshot passed all required destination checks, or a read\-only command completed.
+.TP
+.B 2
+Incomplete, interrupted, uncertain or mismatching work; also a successful \fBrecover\fR, \fBresolve\fR, \fBskip\fR or
+\fBunskip\fR (the job is not complete until the next \fBmigrate\fR or \fBverify\fR says so), and \fBstatus\fR.
+.TP
+.B 1
+Invocation, configuration, storage, authentication, transport or other operational error. Journal evidence is intact.
+.SH FILES
+.TP
+.I state_dir/journal.sqlite3
+The job journal (SQLite, write\-ahead log). Contains message metadata; keep it private. Never delete it while a job
+is unfinished.
+.TP
+.I /usr/share/doc/imaplane/examples/migration.toml
+An annotated sample configuration.
+.SH SECURITY
+Passwords and OAuth access tokens are read from files (\fIpassword_file\fR, \fIaccess_token_file\fR) and wiped from
+memory after use. TLS certificates are always verified. Secrets never appear in reports or diagnostics.
+.SH SEE ALSO
+README.md, SECURITY.md and the documents under /usr/share/doc/imaplane.
+.SH LICENSE
+MIT.

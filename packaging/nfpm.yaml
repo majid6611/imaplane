@@ -96,6 +96,30 @@ contents:
     dst: /usr/share/doc/imaplane/docs/PERFORMANCE_BASELINE.md
     file_info:
       mode: 0644
+  - src: packaging/imaplane.1
+    dst: /usr/share/man/man1/imaplane.1
+    file_info:
+      mode: 0644
+  - src: packaging/completions/imaplane.bash
+    dst: /usr/share/bash-completion/completions/imaplane
+    file_info:
+      mode: 0644
+  - src: packaging/completions/_imaplane
+    dst: /usr/share/zsh/vendor-completions/_imaplane
+    file_info:
+      mode: 0644
+  - src: packaging/completions/imaplane.fish
+    dst: /usr/share/fish/vendor_completions.d/imaplane.fish
+    file_info:
+      mode: 0644
+  - src: docs/OUTPUT_CONTRACT.md
+    dst: /usr/share/doc/imaplane/docs/OUTPUT_CONTRACT.md
+    file_info:
+      mode: 0644
+  - src: docs/COMPATIBILITY.md
+    dst: /usr/share/doc/imaplane/docs/COMPATIBILITY.md
+    file_info:
+      mode: 0644
   - src: SECURITY.md
     dst: /usr/share/doc/imaplane/SECURITY.md
     file_info:

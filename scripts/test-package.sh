@@ -8,7 +8,7 @@ case "$package" in
       mkdir -m 700 /root/imaplane-state
       echo keep-me > /root/imaplane-state/sentinel
       apt-get update >/dev/null
-      apt-get -o "Dpkg::Options::=--path-include=/usr/share/doc/imaplane*" install -y /tmp/imaplane.deb >/dev/null
+      apt-get -o "Dpkg::Options::=--path-include=/usr/share/doc/imaplane*" -o "Dpkg::Options::=--path-include=/usr/share/man*" -o "Dpkg::Options::=--path-include=/usr/share/bash-completion*" install -y /tmp/imaplane.deb >/dev/null
       imaplane --version
       imaplane migrate --help >/dev/null
       test -f /usr/share/doc/imaplane/examples/migration.toml
@@ -17,6 +17,9 @@ case "$package" in
       test -s /usr/share/doc/imaplane/docs/WAL_JOURNAL.md
       test -s /usr/share/doc/imaplane/docs/GMAIL_DUPLICATE_MERGE_DESIGN.md
       test -s /usr/share/doc/imaplane/assets/logo-readme.png
+      test -s /usr/share/man/man1/imaplane.1
+      test -s /usr/share/bash-completion/completions/imaplane
+      test -s /usr/share/doc/imaplane/docs/OUTPUT_CONTRACT.md
       apt-get remove -y imaplane >/dev/null
       test "$(cat /root/imaplane-state/sentinel)" = keep-me
       test ! -e /usr/bin/imaplane
@@ -35,6 +38,9 @@ case "$package" in
       test -s /usr/share/doc/imaplane/docs/WAL_JOURNAL.md
       test -s /usr/share/doc/imaplane/docs/GMAIL_DUPLICATE_MERGE_DESIGN.md
       test -s /usr/share/doc/imaplane/assets/logo-readme.png
+      test -s /usr/share/man/man1/imaplane.1
+      test -s /usr/share/bash-completion/completions/imaplane
+      test -s /usr/share/doc/imaplane/docs/OUTPUT_CONTRACT.md
       dnf --disablerepo="*" remove -y imaplane >/dev/null
       test "$(cat /root/imaplane-state/sentinel)" = keep-me
       test ! -e /usr/bin/imaplane

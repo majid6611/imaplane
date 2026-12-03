@@ -39,6 +39,8 @@ jobs:
         run: python3 tests/local/crash_matrix.py
       - name: Later-message, multi-folder, reconnect and upgrade crash matrix
         run: python3 tests/local/h5_crash_matrix.py
+      - name: Man page and shell completions match --help
+        run: python3 tests/local/docs_in_sync.py target/fault-tests/debug/imaplane
       - name: Opt-in automatic recovery of fence-proven unsent transfers
         run: python3 tests/local/auto_recover.py target/fault-tests/debug/imaplane
       - name: Incremental migration (scripted fixture, plain and forced spool)

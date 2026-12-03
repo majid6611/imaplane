@@ -1,0 +1,33 @@
+#compdef imaplane
+# zsh completion for imaplane
+_imaplane() {
+    local -a cmds
+    cmds=(
+        'inspect:Discover selectable folders on both servers (no writes)'
+        'migrate:Copy configured folders, or safely resume an existing job'
+        'verify:Re-read destination messages against journal evidence'
+        'resolve:Attribute an uncertain transfer to a verified destination UID'
+        'recover:Return an uncertain transfer to planned with durable proof'
+        'skip:Record an audited decision not to migrate a rejected message'
+        'unskip:Reverse an operator skip'
+        'status:Inspect journal evidence (no IMAP connection)'
+        'help:Print help'
+    )
+    local -a common=('--diagnostics-file=[sanitized diagnostics file]:file:_files' '--help[print help]')
+    if (( CURRENT == 2 )); then
+        _describe command cmds
+        _arguments '--diagnostics-file=[sanitized diagnostics file]:file:_files' '--help' '--version'
+        return
+    fi
+    case $words[2] in
+        inspect) _arguments $common '--config=[configuration file]:file:_files' ;;
+        migrate) _arguments $common '--config=[configuration file]:file:_files' '--dry-run' '--incremental' \
+            '--verify-history=[history re-check level]:level:(existence metadata full)' '--add-new-folders' '--json' ;;
+        verify) _arguments $common '--config=[configuration file]:file:_files' '--json' ;;
+        status) _arguments $common '--state=[journal file]:file:_files' '--json' ;;
+        recover) _arguments $common '--config=[configuration file]:file:_files' '--folder=[folder]:folder' '--uid=[source UID]:uid' '--json' ;;
+        resolve) _arguments $common '--config=[configuration file]:file:_files' '--folder=[folder]:folder' '--uid=[source UID]:uid' '--destination-uid=[destination UID]:uid' '--json' ;;
+        skip|unskip) _arguments $common '--config=[configuration file]:file:_files' '--folder=[folder]:folder' '--uid=[source UID]:uid' '--reason=[reason]:text' '--json' ;;
+    esac
+}
+_imaplane "$@"
